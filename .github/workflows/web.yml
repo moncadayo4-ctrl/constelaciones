@@ -1,0 +1,42 @@
+name: Publicar web
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency: web
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Usar el zip mas reciente y armar la pagina
+        id: web
+        run: |
+          read -r ID NUM < firebase.txt || true
+          if [ -z "$ID" ] || [ -z "$NUM" ]; then echo "::error::Falta el archivo firebase.txt"; exit 1; fi
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+          echo "num=$NUM" >> "$GITHUB_OUTPUT"
+          zip=$(for f in *.zip; do echo "$(git log -1 --format=%ct -- "$f") $f"; done | sort -n | tail -1 | cut -d' ' -f2-)
+          echo "Usando: $zip"
+          unzip -q "$zip" -d proyecto
+          cd proyecto/constelaciones
+          SITIO="https://$ID.web.app" node fuente/construir.mjs
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ steps.web.outputs.id }}
+          workload_identity_provider: projects/${{ steps.web.outputs.num }}/locations/global/workloadIdentityPools/github/providers/constelaciones
+          service_account: publicar-web@${{ steps.web.outputs.id }}.iam.gserviceaccount.com
+      - name: Publicar
+        working-directory: proyecto/constelaciones
+        run: |
+          npx --yes firebase-tools@16.0.1 deploy --only hosting --non-interactive --project "${{ steps.web.outputs.id }}"
+          echo "## Tu pagina: https://${{ steps.web.outputs.id }}.web.app" >> "$GITHUB_STEP_SUMMARY"
